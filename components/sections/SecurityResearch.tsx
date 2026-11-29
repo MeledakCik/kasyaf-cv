@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ShieldCheck, ChevronDown, FlaskConical } from "lucide-react";
+import { ShieldCheck, ChevronDown } from "lucide-react";
 import { securityResearch, type Lang } from "@/data/security-research";
 
 const LABELS: Record<Lang, { more: string; less: string }> = {
@@ -56,9 +56,6 @@ export default function SecurityResearch({ title = "Security Research" }: { titl
                   {r.acronym}
                   <span className="ml-2 text-sm font-medium text-white/50">{r.name}</span>
                 </h4>
-                <p className="mt-1 flex items-center gap-1.5 text-xs text-violet-400 font-medium">
-                  <FlaskConical size={12} /> {r.type[lang]}
-                </p>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {r.stack.map((s) => (

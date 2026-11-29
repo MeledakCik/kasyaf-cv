@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowRight, ShieldCheck, FlaskConical, FileLock2 } from "lucide-react";
+import { ArrowRight, ShieldCheck, FileLock2 } from "lucide-react";
 import { securityResearch, type Lang } from "@/data/security-research";
 
 const T: Record<
@@ -144,13 +144,6 @@ export default function ResearchClient() {
             <p className="font-mono text-sm text-emerald-400">
               {pad(i)} / {r.acronym}
             </p>
-            <div>
-              <p className="text-[11px] uppercase tracking-wider text-white/40">{t.type}</p>
-              <p className="mt-2 flex items-start gap-2 text-sm text-white/70">
-                <FlaskConical size={14} className="mt-0.5 shrink-0 text-white/40" />
-                {r.type[lang]}
-              </p>
-            </div>
             <div>
               <p className="text-[11px] uppercase tracking-wider text-white/40">{t.stack}</p>
               <ul className="mt-2 flex flex-wrap gap-1.5">
