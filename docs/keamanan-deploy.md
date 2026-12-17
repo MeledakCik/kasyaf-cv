@@ -26,3 +26,9 @@ Vercel menyediakan mitigasi DDoS di tingkat platform; aturan rate limit WAF perl
 - Pastikan workflow CodeQL dan Quality checks aktif di tab Actions. Jangan gabungkan perubahan dependency yang gagal lint, typecheck, build, atau CodeQL.
 - Lindungi branch `main`: wajibkan pull request dan hasil **Quality checks** serta CodeQL lulus sebelum merge, supaya deploy produksi tidak mendahului pemeriksaan.
 - Aktifkan secret scanning/push protection jika tersedia, lalu ganti rahasia jika pernah masuk ke Git atau log.
+
+## Kode frontend
+
+- Build produksi meng-obfuscate nama lokal pada chunk JavaScript milik proyek yang tercatat di manifest client Next.js. Chunk vendor dan runtime framework dilewati.
+- Ini hanya mempersulit pembacaan; browser tetap harus bisa menjalankan JavaScript. Jangan pernah menaruh API key, rahasia, atau keputusan otorisasi hanya di frontend.
+- Source map browser produksi dinonaktifkan. Encoding string tidak dipakai karena uji lokal membuat bundle bertambah besar; anti-debug tetap mati agar tidak mengganggu browser dan DevTools.
