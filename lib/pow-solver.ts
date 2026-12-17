@@ -3,8 +3,7 @@
 export async function solveChallenge(
   seed: string,
   difficulty: number
-): Promise<{ nonce: string; solveTimeMs: number }> {
-  const start = performance.now();
+): Promise<string> {
   const prefix = "0".repeat(difficulty);
   const encoder = new TextEncoder();
   let nonce = 0;
@@ -18,38 +17,10 @@ export async function solveChallenge(
         .join("");
 
       if (hashHex.startsWith(prefix)) {
-        return {
-          nonce: String(nonce),
-          solveTimeMs: performance.now() - start,
-        };
+        return String(nonce);
       }
       nonce++;
     }
     await new Promise((r) => setTimeout(r, 0));
   }
-}
-
-export function collectAutomationFlags(): string[] {
-  const flags: string[] = [];
-
-  // Navigator dengan properti webdriver opsional
-  const nav = navigator as Navigator & { webdriver?: boolean };
-
-  if (nav.webdriver) flags.push("webdriver");
-  if (navigator.languages && navigator.languages.length === 0) {
-    flags.push("no-languages");
-  }
-  if (!("plugins" in navigator) || navigator.plugins.length === 0) {
-    flags.push("no-plugins");
-  }
-
-  // Pengecekan window.chrome tanpa any
-  if (typeof window !== "undefined") {
-    const win = window as Window & { chrome?: unknown };
-    if (typeof win.chrome === "undefined" && /Chrome/.test(navigator.userAgent)) {
-      flags.push("fake-chrome-ua");
-    }
-  }
-
-  return flags;
 }

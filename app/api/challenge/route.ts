@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { generateChallenge } from '@/lib/pow-challenge';
-import { capMap } from '@/lib/client-ip';
+import { capMap, getClientIp } from '@/lib/client-ip';
 
 const challengeHits = new Map<string, { count: number; reset: number }>();
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://kasyaf-cv.my.id' || 'https://www.kasyaf-cv.my.id' || 'https://kasyaf.id' || 'https://www.kasyaf.id';
+const APP_URL = process.env.NEXT_PUBLIC_APP_URL || process.env.NEXT_PUBLIC_SITE_URL || 'https://kasyaf.id';
 
 function applySylvorHeaders(res: NextResponse): NextResponse {
   res.headers.set('Accept-CH', 'Sec-CH-UA, Sec-CH-UA-Mobile, Sec-CH-UA-Platform');
@@ -13,6 +13,7 @@ function applySylvorHeaders(res: NextResponse): NextResponse {
   res.headers.set('Cross-Origin-Opener-Policy', 'same-origin');
   res.headers.set('X-Content-Type-Options', 'nosniff');
   res.headers.set('X-Frame-Options', 'DENY');
+  res.headers.set('Cache-Control', 'no-store');
   res.headers.set('Referrer-Policy', 'same-origin');
   res.headers.delete('x-powered-by');
   return res;
@@ -60,7 +61,7 @@ export async function GET(req: NextRequest) {
     }
 
     // Rate limiting berbasis IP
-    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('x-real-ip') || '127.0.0.1';
+    const ip = getClientIp(req);
     const now = Date.now();
     const entry = challengeHits.get(ip);
 

@@ -17,6 +17,9 @@ const LOG_ENDPOINT = "https://www.kasyaf-ai-agent.my.id/api/log";
 const DEBOUNCE_MS = 5000;
 const CONTENT_CHECK_DELAY_MS = 3000;
 const MIN_SECTION_HTML_LENGTH = 50;
+const MAX_TELEMETRY_EVENTS_PER_PAGE = 20;
+const MAX_QUEUED_EVENTS = 10;
+let telemetryEventsSent = 0;
 
 const IGNORED_PATTERNS = [
   "dikhololo_night_1k.hdr",
@@ -33,6 +36,45 @@ function shouldIgnore(msg: string) {
   return IGNORED_PATTERNS.some(p => msg.toLowerCase().includes(p.toLowerCase()));
 }
 
+function sanitizeDiagnosticText(value: string, maxLength = 2000): string {
+  return value
+    .replace(/\b(authorization|password|passwd|token|access[_-]?token|refresh[_-]?token|secret|api[_-]?key)\b(["']?\s*[:=]\s*["']?)[^\s"'`,;}]+/gi, "$1=[redacted]")
+    .replace(/\bBearer\s+[^\s,;]+/gi, "Bearer [redacted]")
+    .replace(/https?:\/\/[^\s"'<>]+/gi, (value) => {
+      try {
+        const url = new URL(value);
+        return `${url.origin}${url.pathname}`;
+      } catch {
+        return "[url]";
+      }
+    })
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[email]")
+    .slice(0, maxLength);
+}
+
+function getSafePageUrl(): string {
+  try {
+    const url = new URL(window.location.href);
+    return `${url.origin}${url.pathname}`.slice(0, 512);
+  } catch {
+    return typeof window !== "undefined" ? window.location.origin : "";
+  }
+}
+
+function sendTelemetry(payload: SensorPayload) {
+  if (telemetryEventsSent >= MAX_TELEMETRY_EVENTS_PER_PAGE) return;
+  telemetryEventsSent += 1;
+
+  try {
+    fetch(LOG_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      keepalive: true,
+    }).catch(() => {});
+  } catch {}
+}
+
 function createSender() {
   let queue: SensorPayload[] = [];
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -47,23 +89,13 @@ function createSender() {
       if (sentHashes.has(hash)) return;
       sentHashes.add(hash);
       setTimeout(() => sentHashes.delete(hash), 60000);
-
-      try {
-        fetch(LOG_ENDPOINT, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-          keepalive: true,
-        }).catch(() => {});
-      } catch {}
+      sendTelemetry(payload);
     });
   };
 
   return function enqueue(payload: SensorPayload) {
-    if (shouldIgnore(payload.message)) {
-      console.warn("[KASYAF-SENSOR] Ignored:", payload.message.slice(0, 100));
-      return;
-    }
+    if (shouldIgnore(payload.message) || queue.length >= MAX_QUEUED_EVENTS) return;
+    if (telemetryEventsSent + queue.length >= MAX_TELEMETRY_EVENTS_PER_PAGE) return;
     queue.push(payload);
     if (timer) clearTimeout(timer);
     timer = setTimeout(flush, DEBOUNCE_MS);
@@ -84,8 +116,8 @@ export function useCvSensor() {
       send({
         router_id,
         level: finalLevel,
-        message,
-        url: window.location.href,
+        message: sanitizeDiagnosticText(message),
+        url: getSafePageUrl(),
         timestamp: new Date().toISOString(),
       });
     };
@@ -96,8 +128,8 @@ export function useCvSensor() {
         "bug",
         JSON.stringify({
           message: event.message,
-          stack: event.error?.stack ?? null,
-          source: event.filename,
+          stack: event.error?.stack ? sanitizeDiagnosticText(event.error.stack) : null,
+          source: event.filename ? sanitizeDiagnosticText(event.filename, 512) : null,
           line: event.lineno,
           column: event.colno,
         }),
@@ -113,7 +145,9 @@ export function useCvSensor() {
         "bug",
         JSON.stringify({
           message: msg,
-          stack: reason instanceof Error ? reason.stack : null,
+          stack: reason instanceof Error && reason.stack
+            ? sanitizeDiagnosticText(reason.stack)
+            : null,
         }),
         "error"
       );
@@ -173,21 +207,16 @@ export function reportBoundaryError(
 ) {
   if (shouldIgnore(error.message)) return;
   try {
-    fetch(LOG_ENDPOINT, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        router_id: "bug",
-        level: "error",
-        message: JSON.stringify({
-          message: error.message,
-          stack: error.stack,
-          componentStack: componentStack ?? null,
-        }),
-        url: typeof window !== "undefined" ? window.location.href : "",
-        timestamp: new Date().toISOString(),
-      } as SensorPayload),
-      keepalive: true,
-    }).catch(() => {});
+    sendTelemetry({
+      router_id: "bug",
+      level: "error",
+      message: JSON.stringify({
+        message: sanitizeDiagnosticText(error.message),
+        stack: error.stack ? sanitizeDiagnosticText(error.stack) : null,
+        componentStack: componentStack ? sanitizeDiagnosticText(componentStack) : null,
+      }),
+      url: getSafePageUrl(),
+      timestamp: new Date().toISOString(),
+    });
   } catch {}
 }

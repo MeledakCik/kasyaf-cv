@@ -4,6 +4,7 @@ import { verifyInternalToken } from "@/lib/auth";
 import { PROJECTS } from "@/data/projects";
 import { experiences } from "@/data/experience";
 import { getClientIp, capMap } from "@/lib/client-ip";
+import { readJsonBody } from "@/lib/read-json-body";
 
 const MAX_MESSAGE_LENGTH = 2000;
 const GROQ_TIMEOUT_MS = 15000;
@@ -47,7 +48,8 @@ function logSecurityEvent(type: string, req: NextRequest, extra: Record<string, 
 }
 
 function applySylvorHeaders(res: NextResponse | Response): void {
-  res.headers.set('X-Cik-Guard', 'active');
+  res.headers.set('Cache-Control', 'no-store');
+  res.headers.set('X-Content-Type-Options', 'nosniff');
   res.headers.delete('x-powered-by');
 }
 
@@ -63,7 +65,7 @@ function textWithSecurity(text: string | ReadableStream<Uint8Array>, status = 20
     status,
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
+      "Cache-Control": "no-store, no-transform",
       "X-Content-Type-Options": "nosniff"
     }
   });
@@ -171,17 +173,19 @@ export async function POST(request: NextRequest) {
     }
 
     // Bounded body read: don't buffer/parse arbitrarily large JSON.
-    const declared = Number(request.headers.get('content-length') || 0);
-    if (declared > MAX_BODY_BYTES) {
-      return jsonWithSecurity({ error: "Payload too large" }, { status: 413 });
+    const bodyResult = await readJsonBody(request, MAX_BODY_BYTES);
+    if (!bodyResult.ok) {
+      return jsonWithSecurity(
+        { error: bodyResult.status === 413 ? "Payload too large" : "Invalid request body" },
+        { status: bodyResult.status },
+      );
     }
-    const rawBody = await request.text().catch(() => '');
-    if (rawBody.length > MAX_BODY_BYTES) {
-      return jsonWithSecurity({ error: "Payload too large" }, { status: 413 });
+    if (!bodyResult.value || typeof bodyResult.value !== 'object' || Array.isArray(bodyResult.value)) {
+      return jsonWithSecurity({ error: "Invalid request body" }, { status: 400 });
     }
-    let body: Record<string, unknown> | null = null;
-    try { body = JSON.parse(rawBody); } catch { body = null; }
-    if (!body?.message) return jsonWithSecurity({ error: "Message required" }, { status: 400 });
+
+    const body = bodyResult.value as Record<string, unknown>;
+    if (!body.message) return jsonWithSecurity({ error: "Message required" }, { status: 400 });
 
     const { message, _ts, _nonce } = body as { message: unknown; _ts: unknown; _nonce: unknown };
     if (typeof message !== 'string') {

@@ -1,6 +1,8 @@
 // lib/auth.ts - FINAL v5 FIX 3 ARGS + BACKWARD COMPAT (EDGE & NODE COMPATIBLE)
 const SECRET_KEY = process.env.COOKIE_SECRET;
 const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || process.env.COOKIE_SECRET;
+const isUsableSecret = (secret: string | undefined): secret is string =>
+  !!secret && (process.env.NODE_ENV !== 'production' || secret.length >= 32);
 export const DEVICE_ID_COOKIE = 'device_id';
 
 const SESSION_MAX_AGE = parseInt(process.env.SESSION_MAX_AGE || '3600');
@@ -87,7 +89,7 @@ export async function signSessionWithDevice(
   deviceId: string,
   userAgent: string = ''
 ): Promise<string> {
-  if (!SECRET_KEY) throw new Error('COOKIE_SECRET tidak tersedia');
+  if (!isUsableSecret(SECRET_KEY)) throw new Error('COOKIE_SECRET tidak tersedia atau terlalu pendek');
   const now = Date.now();
   const payload: SessionPayload = {
     sid: rawSessionId,
@@ -106,7 +108,7 @@ export async function verifySessionWithDevice(
   deviceId: string | undefined,
   userAgent: string = ''
 ): Promise<string | null> {
-  if (!SECRET_KEY) throw new Error('COOKIE_SECRET tidak tersedia');
+  if (!isUsableSecret(SECRET_KEY)) throw new Error('COOKIE_SECRET tidak tersedia atau terlalu pendek');
   if (!signedValue || !signedValue.includes('.') || !deviceId) return null;
   const [encoded, signature] = signedValue.split('.');
   if (!encoded || !signature) return null;
@@ -135,7 +137,7 @@ export async function verifySessionWithDevice(
 }
 
 export async function verifySignedData(signedValue: string | undefined): Promise<string | null> {
-  if (!SECRET_KEY) throw new Error('COOKIE_SECRET tidak tersedia');
+  if (!isUsableSecret(SECRET_KEY)) throw new Error('COOKIE_SECRET tidak tersedia atau terlalu pendek');
   if (!signedValue || !signedValue.includes('.')) return null;
 
   // SECURITY: the signature is ALWAYS checked first. (Previously a cookie whose
@@ -165,7 +167,7 @@ interface InternalTokenPayload {
 
 export async function signInternalToken(sessionId: string, pathname: string): Promise<string> {
   const secret = INTERNAL_API_SECRET || SECRET_KEY;
-  if (!secret) throw new Error('INTERNAL_API_SECRET atau COOKIE_SECRET tidak tersedia');
+  if (!isUsableSecret(secret)) throw new Error('INTERNAL_API_SECRET atau COOKIE_SECRET tidak tersedia atau terlalu pendek');
 
   const sid = (await hmacSha256Hex(secret, sessionId)).slice(0, 16);
   const payload: InternalTokenPayload = { sid, path: pathname, exp: Date.now() + 30_000 };
@@ -180,7 +182,7 @@ export async function verifyInternalToken(
   pathnameOptional?: string | null
 ): Promise<InternalTokenPayload | null> {
   const secret = INTERNAL_API_SECRET || SECRET_KEY;
-  if (!secret || !token || !token.includes('.')) return null;
+  if (!isUsableSecret(secret) || !token || !token.includes('.')) return null;
 
   const [encoded, sig] = token.split('.');
   if (!encoded || !sig) return null;
@@ -215,5 +217,6 @@ export async function verifyInternalToken(
 }
 
 export async function hmacIdentifier(secret: string, data: string): Promise<string> {
+  if (!isUsableSecret(secret)) throw new Error('HMAC secret tidak tersedia atau terlalu pendek');
   return hmacSha256Hex(secret, data);
 }

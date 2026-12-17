@@ -4,8 +4,11 @@ import { randomBytes } from 'crypto';
 import { verifyChallengeSolution } from '@/lib/pow-challenge';
 import { validateOrigin } from '@/lib/origin-guard';
 import { signSessionWithDevice } from '@/lib/auth';
+import { getClientIp } from '@/lib/client-ip';
+import { readJsonBody } from '@/lib/read-json-body';
 
 const SESSION_MAX_AGE = parseInt(process.env.SESSION_MAX_AGE || '3600');
+const MAX_SESSION_BODY_BYTES = 8 * 1024;
 
 // Session IDs must come from a CSPRNG (Math.random is predictable).
 function randomHex(length: number): string {
@@ -18,15 +21,14 @@ function applySylvorHeaders(res: NextResponse): NextResponse {
     'Sec-CH-UA, Sec-CH-UA-Mobile, Sec-CH-UA-Platform, Sec-CH-UA-Arch, Viewport-Width, Width, DPR'
   );
   res.headers.set('Critical-CH', 'Sec-CH-UA, Sec-CH-UA-Mobile');
-  res.headers.set('X-Cik-Guard', 'active');
+  res.headers.set('Cache-Control', 'no-store');
+  res.headers.set('X-Content-Type-Options', 'nosniff');
   res.headers.delete('x-powered-by');
   return res;
 }
 
 function logSecurityEvent(type: string, req: NextRequest, extra: Record<string, unknown> = {}) {
-  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('x-real-ip') || '127.0.0.1';
-  const ua = (req.headers.get('user-agent') || '').substring(0, 80);
-  console.warn(`[SECURITY] ${type} | ip=${ip} | ua=${ua} |`, JSON.stringify(extra));
+  console.warn(`[SECURITY] ${type} | ip=${getClientIp(req)} |`, JSON.stringify(extra));
 }
 
 export async function POST(request: NextRequest) {
@@ -38,13 +40,35 @@ export async function POST(request: NextRequest) {
   }
 
   // 2. Cek Konfigurasi Server
-  if (!process.env.COOKIE_SECRET) {
+  if (!process.env.COOKIE_SECRET || (process.env.NODE_ENV === 'production' && process.env.COOKIE_SECRET.length < 32)) {
     const res = NextResponse.json({ error: 'Server misconfigured' }, { status: 500 });
     return applySylvorHeaders(res);
   }
 
-  const body = await request.json().catch(() => ({}));
-  const { dpr, challenge, nonce, solveTimeMs, automationFlags } = body;
+  const bodyResult = await readJsonBody(request, MAX_SESSION_BODY_BYTES);
+  if (!bodyResult.ok) {
+    const res = NextResponse.json(
+      { error: bodyResult.status === 413 ? 'Payload too large' : 'Invalid request body' },
+      { status: bodyResult.status },
+    );
+    return applySylvorHeaders(res);
+  }
+
+  if (!bodyResult.value || typeof bodyResult.value !== 'object' || Array.isArray(bodyResult.value)) {
+    const res = NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
+    return applySylvorHeaders(res);
+  }
+
+  const body = bodyResult.value as Record<string, unknown>;
+  const { dpr, challenge, nonce } = body;
+  if (
+    typeof challenge !== 'string' || challenge.length > 2048 ||
+    typeof nonce !== 'string' || !/^\d{1,128}$/.test(nonce) ||
+    (dpr !== undefined && (typeof dpr !== 'number' || !Number.isFinite(dpr)))
+  ) {
+    const res = NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
+    return applySylvorHeaders(res);
+  }
 
   // 3. Verifikasi Proof-of-Work Challenge
   const powValid = verifyChallengeSolution(challenge, nonce, request);
@@ -54,25 +78,13 @@ export async function POST(request: NextRequest) {
     return applySylvorHeaders(res);
   }
 
-  // 4. Deteksi Pemecahan Challenge Mencegah Script Instant Solve (< 50ms)
-  if (typeof solveTimeMs === 'number' && solveTimeMs < 50) {
-    logSecurityEvent('BOT_FAST_SOLVE', request, { solveTimeMs });
-    const res = NextResponse.json({ error: 'Suspicious solve timing' }, { status: 403 });
-    return applySylvorHeaders(res);
-  }
-
-  // 5. Deteksi Flag Otomatisasi (Selenium/Puppeteer/WebDriver)
-  const suspiciousFlags: string[] = Array.isArray(automationFlags) ? automationFlags : [];
-  if (suspiciousFlags.includes('webdriver') && suspiciousFlags.length >= 2) {
-    logSecurityEvent('AUTOMATION_DETECTED', request, { flags: suspiciousFlags });
-    const res = NextResponse.json({ error: 'Automation detected' }, { status: 403 });
-    return applySylvorHeaders(res);
-  }
-
   const ua = request.headers.get('user-agent') || '';
   
   // Baca cookie yang ada untuk mendukung backward compatibility/migrasi
-  const existingDeviceId = request.cookies.get('__Host-device_id')?.value || request.cookies.get('device_id')?.value;
+  const incomingDeviceId = request.cookies.get('__Host-device_id')?.value || request.cookies.get('device_id')?.value;
+  const existingDeviceId = incomingDeviceId && /^[a-f0-9]{64}$/i.test(incomingDeviceId)
+    ? incomingDeviceId
+    : undefined;
   const deviceId = existingDeviceId || randomBytes(32).toString('hex');
   const rawSessionId = randomHex(32);
   const signedSessionId = await signSessionWithDevice(rawSessionId, deviceId, ua);
@@ -117,7 +129,7 @@ export async function POST(request: NextRequest) {
       maxAge: SESSION_MAX_AGE 
     });
 
-    console.log(`[SESSION] OK PROD | ip=${request.headers.get('x-forwarded-for')?.split(',')[0]} | device=${deviceId.substring(0, 8)}...`);
+    console.info('[SESSION] Session established');
   } else {
     // DEV (HTTP Localhost): Tanpa __Host- agar browser tidak menolak cookie saat Secure=false
     res.cookies.delete('__Host-device_id');
@@ -139,7 +151,7 @@ export async function POST(request: NextRequest) {
       maxAge: SESSION_MAX_AGE 
     });
 
-    console.log(`[SESSION] OK DEV | ip=127.0.0.1 | device=${deviceId.substring(0, 8)}...`);
+    console.info('[SESSION] Session established');
   }
 
   return applySylvorHeaders(res);

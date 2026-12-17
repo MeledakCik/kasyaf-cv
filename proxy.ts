@@ -20,13 +20,15 @@ const REDIRECT_HOSTS = new Set(['www.kasyaf.id', 'kasyaf-cv.my.id', 'www.kasyaf-
 /** Public by design (IndexNow verifies ownership by fetching /<key>.txt). */
 const INDEXNOW_KEY = '75ae779739948d619c3be029cbe1db0a';
 
-const PUBLIC_API_PREFIXES = [
+// Keep this list exact so a future endpoint such as /api/session/admin cannot
+// accidentally inherit the public route's bypass.
+const PUBLIC_API_PATHS = new Set([
   '/api/health',
   '/api/public',
   '/api/challenge',
   '/api/session',
-  '/api/log'
-];
+  '/api/log',
+]);
 
 const RATE_LIMIT_CONFIG: Record<string, { window: number; max: number }> = {
   '/api/chat-ai': { window: 60_000, max: 20 },
@@ -40,8 +42,8 @@ function getRateLimitConfig(pathname: string) {
   for (const [prefix, config] of Object.entries(RATE_LIMIT_CONFIG)) {
     if (pathname.startsWith(prefix)) return config;
   }
-  // Pages are keyed per IP (see compositeId): leave room for shared NAT/campus IPs.
-  return { window: 60_000, max: 300 };
+  // Other API routes share a conservative default.
+  return { window: 60_000, max: 80 };
 }
 
 interface RateEntry { count: number; lastReset: number; lastSeen: number; }
@@ -53,9 +55,7 @@ let lastCleanup = Date.now();
 // phpMyAdmin, panel admin palsu, file backup...). Situs ini Next.js murni dan
 // tidak punya halaman-halaman ini, jadi pengunjung asli tidak akan pernah kena.
 // Dijawab paling awal (tanpa crypto/HMAC) supaya tetap murah saat dibanjiri.
-const HONEYPOT = /^\/(?:\.env|\.git|\.svn|\.hg|\.aws|\.ssh|\.docker|\.vscode|\.idea|\.ds_store|\.htaccess|\.htpasswd|wp-|wordpress|xmlrpc|phpmyadmin|pma|adminer|admin|administrator|dashboard-admin|cpanel|webmail|cgi-bin|vendor\/|actuator|server-status|server-info|owa\/|boaform|hnap1|telescope|_ignition|solr\/|jenkins|console\/|config\.(?:json|ya?ml|php)|backup|dump\.sql|database\.sql|secret|private|api\/(?:admin|internal|v1\/users|debug))|\.(?:php\d?|asp|aspx|jsp|cgi|sql|bak|old|swp|ini|log|zip|tar|gz|rar)$/i;
-
-const HONEYPOT_TEXT = 'yahahahha kamu kena prank';
+const HONEYPOT = /^\/(?:\.env|\.git|\.svn|\.hg|\.aws|\.ssh|\.docker|\.vscode|\.idea|\.ds_store|\.htaccess|\.htpasswd|wp-|wordpress|xmlrpc|phpmyadmin|pma|adminer|admin|administrator|dashboard-admin|cpanel|webmail|cgi-bin|vendor\/|actuator|server-status|server-info|owa\/|boaform|hnap1|telescope|_ignition|solr\/|jenkins|console\/|config\.(?:json|ya?ml|php)|backup|dump\.sql|database\.sql|secret|private|api\/(?:admin|internal|v1\/users|debug))|\.(?:php\d?|asp|aspx|jsp|cgi|sql|map|bak|old|swp|ini|log|zip|tar|gz|rar)$/i;
 
 function logSecurityEvent(type: string, req: NextRequest, extra: { pathname?: string } = {}) {
   const ip = getClientIp(req);
@@ -99,30 +99,6 @@ function setRateLimitHeaders(res: NextResponse, rl: RateResult) {
   res.headers.set('X-RateLimit-Reset', String(rl.resetSec));
 }
 
-function isBot(req: NextRequest): boolean {
-  const ua = (req.headers.get('user-agent') || '').toLowerCase();
-  // Bare 'google' was a free pass for any UA containing that word.
-  const allowedCrawlers = [
-    'googlebot', 'google-inspectiontool', 'googleother', 'adsbot-google', 'mediapartners-google',
-    'apis-google', 'google-structured-data', 'storebot-google', 'bingbot', 'yandexbot', 'duckduckbot',
-    'facebookexternalhit', 'twitterbot', 'linkedinbot', 'slackbot', 'discordbot', 'telegrambot', 'whatsapp',
-  ];
-  if (allowedCrawlers.some(b => ua.includes(b))) {
-    return false;
-  }
-  if (!ua || ua.length < 8) return true;
-  const knownScrapers = ['curl', 'wget', 'python', 'urllib', 'postman', 'insomnia', 'axios', 'node-fetch', 'scrapy', 'httpclient', 'go-http-client', 'java', 'libwww-perl', 'zgrab'];
-  if (knownScrapers.some(bot => ua.includes(bot))) return true;
-  const headlessSignatures = ['headlesschrome', 'phantomjs', 'selenium', 'puppeteer', 'playwright', 'rhino', 'electron', 'cypress', 'webdriver'];
-  if (headlessSignatures.some(sig => ua.includes(sig))) return true;
-  const isRsc = req.headers.has('x-nextjs-data') || req.headers.get('accept')?.includes('text/x-component');
-  if (!isRsc) {
-    const hasAccept = !!req.headers.get('accept');
-    if (!hasAccept) return true;
-  }
-  return false;
-}
-
 function generateNonce(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   let binary = '';
@@ -143,16 +119,17 @@ function base64urlDecodeToJson(b64url: string): { iat?: number } | null {
 function buildCsp(nonce: string): string {
   const isDev = process.env.NODE_ENV !== 'production';
   const scriptSrc = isDev
-    ? `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com`
-    : `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com`;
+    ? `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval' 'unsafe-inline'`
+    : `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`;
   const devConnect = isDev ? ' ws://localhost:* wss://localhost:* http://localhost:*' : '';
   return [
     `base-uri 'self'`, `default-src 'self'`, scriptSrc,
-    `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://unpkg.com`,
-    `font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net https://unpkg.com`,
-    `img-src 'self' data: blob: https:`,
-    `connect-src 'self' https://kasyaf-ai-agent.my.id https://www.kasyaf-ai-agent.my.id https://*.githack.com https://*.githubusercontent.com https://api.groq.com https://cdn.jsdelivr.net https://unpkg.com https://lottie.host https://*.lottiefiles.com wss://*.sylvorlabs.com${devConnect}`,
-    `media-src 'self' blob:`, `object-src 'none'`, `frame-ancestors 'none'`, `form-action 'self'`, `worker-src 'self' blob: https://cdn.jsdelivr.net https://unpkg.com`,
+    `style-src 'self' 'unsafe-inline'`,
+    `font-src 'self' data:`,
+    `img-src 'self' data: blob:`,
+    // The browser only posts telemetry to this service. Groq is called server-side.
+    `connect-src 'self' https://www.kasyaf-ai-agent.my.id${devConnect}`,
+    `media-src 'self' blob:`, `object-src 'none'`, `frame-ancestors 'none'`, `form-action 'self'`, `worker-src 'self' blob:`,
     `manifest-src 'self'`,
     ...(isDev ? [] : ['upgrade-insecure-requests']),
   ].join('; ');
@@ -184,9 +161,8 @@ function setSecurityHeaders(res: NextResponse, nonce: string, pathname: string =
   res.headers.set('Cross-Origin-Embedder-Policy', isImage ? 'unsafe-none' : 'credentialless');
   res.headers.set('Cross-Origin-Resource-Policy', isImage ? 'cross-origin' : 'same-site');
   res.headers.set('Cross-Origin-Opener-Policy', 'same-origin');
-  res.headers.set('X-Cik-Guard', 'active');
   if (process.env.NODE_ENV === 'production') {
-    res.headers.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
+    res.headers.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
   }
   res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   if (pathname.startsWith('/api/')) {
@@ -214,11 +190,11 @@ export async function proxy(request: NextRequest) {
 
   if (HONEYPOT.test(pathname)) {
     console.warn(`[SECURITY] HONEYPOT | ip=${getClientIp(request)} | ${request.method} ${pathname} | ua=${request.headers.get('user-agent') || '-'}`);
-    return new NextResponse(HONEYPOT_TEXT, {
-      status: 200,
+    return new NextResponse('Not Found', {
+      status: 404,
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',
-        'Cache-Control': 'public, max-age=86400',
+        'Cache-Control': 'no-store',
         'X-Robots-Tag': 'noindex, nofollow',
         'X-Content-Type-Options': 'nosniff',
       },
@@ -228,20 +204,32 @@ export async function proxy(request: NextRequest) {
   const nonce = generateNonce();
   const ua = request.headers.get('user-agent') || '';
   const ip = getClientIp(request);
+  const isApi = pathname.startsWith('/api/');
+  const isPublicApi = PUBLIC_API_PATHS.has(pathname);
   const isProd = process.env.NODE_ENV === 'production';
-  const SECRET_KEY = process.env.COOKIE_SECRET || (isProd ? '' : 'dev-only-insecure-secret-change-me');
-  // Fail closed: a missing/short secret in production would make every signed
-  // cookie and internal token forgeable.
-  if (!SECRET_KEY || (isProd && SECRET_KEY.length < 32)) {
-    console.error('[SECURITY] COOKIE_SECRET missing or shorter than 32 chars');
-    return new NextResponse('Service unavailable', { status: 503 });
-  }
+  const SECRET_KEY = process.env.COOKIE_SECRET;
 
   const originErrorResponse = validateOrigin(request);
   if (originErrorResponse) {
     logSecurityEvent('ORIGIN_CSRF_BLOCKED', request, { pathname });
     setSecurityHeaders(originErrorResponse, nonce, pathname);
     return originErrorResponse;
+  }
+
+  // Keep public CV pages available if deployment secrets are missing. Only
+  // secret-backed API routes fail closed; reading the portfolio needs no login.
+  if (!SECRET_KEY || (isProd && SECRET_KEY.length < 32)) {
+    if (isApi && !isPublicApi) {
+      console.error('[SECURITY] COOKIE_SECRET missing or shorter than 32 chars');
+      const res = NextResponse.json({ error: 'Service unavailable' }, { status: 503 });
+      setSecurityHeaders(res, nonce, pathname);
+      return res;
+    }
+
+    const headers = buildRequestHeaders(request, nonce);
+    const res = NextResponse.next({ request: { headers } });
+    setSecurityHeaders(res, nonce, pathname);
+    return res;
   }
 
   if (Date.now() - lastCleanup > 60_000) {
@@ -251,38 +239,28 @@ export async function proxy(request: NextRequest) {
     lastCleanup = Date.now();
   }
 
-  // FIX 1: kembalikan JSON untuk penolakan Bot
-  if (isBot(request)) {
-    logSecurityEvent('BOT_CRAWLER_BLOCKED', request, { pathname });
-    const res = NextResponse.json({ error: 'Access Denied' }, { status: 403 });
-    setSecurityHeaders(res, nonce, pathname);
-    return res;
+  // Rate-limit API traffic by IP and route. Do not make public HTML depend on
+  // cookies, a browser User-Agent, or a per-instance page counter.
+  let rl: RateResult | undefined;
+  if (isApi) {
+    const rlBucket = pathname.split('/').slice(0, 3).join('/');
+    const compositeId = await hmacIdentifier(SECRET_KEY, `${ip}:${rlBucket}`);
+    rl = getRateLimitConfigAndCheck(compositeId, pathname);
+    if (!rl.ok) {
+      logSecurityEvent('RATE_LIMIT_EXCEEDED', request, { pathname });
+      const res = NextResponse.json({ error: 'Too Many Requests' }, { status: 429 });
+      setSecurityHeaders(res, nonce, pathname);
+      setRateLimitHeaders(res, rl);
+      res.headers.set('Retry-After', String(rl.resetSec));
+      return res;
+    }
   }
 
-  // Rate-limit key = IP (+ API route). It must NOT include the session cookie
-  // or the User-Agent: visiting any page hands out a fresh session for free and
-  // the UA is client-controlled, so either one let a single IP bypass the limit
-  // on /api/chat-ai (unlimited paid LLM calls).
-  const rlBucket = pathname.startsWith('/api/') ? pathname.split('/').slice(0, 3).join('/') : 'page';
-  const compositeId = await hmacIdentifier(SECRET_KEY, `${ip}:${rlBucket}`);
-
-  const rl = getRateLimitConfigAndCheck(compositeId, pathname);
-  const isApi = pathname.startsWith('/api/');
-  if (!rl.ok) {
-    logSecurityEvent('RATE_LIMIT_EXCEEDED', request, { pathname });
-    const res = NextResponse.json({ error: 'Too Many Requests' }, { status: 429 });
-    setSecurityHeaders(res, nonce, pathname);
-    setRateLimitHeaders(res, rl);
-    res.headers.set('Retry-After', String(rl.resetSec));
-    return res;
-  }
-
-  const isPublicApi = PUBLIC_API_PREFIXES.some(p => pathname.startsWith(p));
   if (isPublicApi) {
     const reqHeaders = buildRequestHeaders(request, nonce);
     const res = NextResponse.next({ request: { headers: reqHeaders } });
     setSecurityHeaders(res, nonce, pathname);
-    setRateLimitHeaders(res, rl);
+    if (rl) setRateLimitHeaders(res, rl);
     return res;
   }
 
@@ -304,7 +282,7 @@ export async function proxy(request: NextRequest) {
     if (!verifiedSid) {
       const res = NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
       setSecurityHeaders(res, nonce, pathname);
-      setRateLimitHeaders(res, rl);
+    if (rl) setRateLimitHeaders(res, rl);
       return res;
     }
     const headers = buildRequestHeaders(request, nonce);
@@ -312,14 +290,14 @@ export async function proxy(request: NextRequest) {
     headers.set('x-internal-auth', await signInternalToken(verifiedSid, pathname));
     const res = NextResponse.next({ request: { headers } });
     setSecurityHeaders(res, nonce, pathname);
-    if (isApi) setRateLimitHeaders(res, rl);
+      if (rl) setRateLimitHeaders(res, rl);
     return res;
   }
 
   // Pengecekan Halaman Biasa (Landing Page)
   const deviceId = request.cookies.get('__Host-device_id')?.value || request.cookies.get('device_id')?.value;
   const sessionId = request.cookies.get('__Host-session_id')?.value || request.cookies.get('session_id')?.value;
-  let rawSessionId = await verifySessionWithDevice(sessionId, deviceId, ua);
+  const rawSessionId = await verifySessionWithDevice(sessionId, deviceId, ua);
 
   const requestHeaders = buildRequestHeaders(request, nonce);
 
@@ -330,9 +308,6 @@ export async function proxy(request: NextRequest) {
     const newDeviceId = deviceId || crypto.randomUUID().replace(/-/g, '');
     const newSignedSession = await signSessionWithDevice(newRawSid, newDeviceId, ua);
 
-    rawSessionId = newRawSid;
-    requestHeaders.set('x-session-id', rawSessionId);
-    requestHeaders.set('x-internal-auth', await signInternalToken(rawSessionId, pathname));
     response = NextResponse.next({ request: { headers: requestHeaders } });
 
     const cookieOptions = {
@@ -357,8 +332,6 @@ export async function proxy(request: NextRequest) {
       if (payload?.iat) issuedAt = payload.iat;
     }
 
-    requestHeaders.set('x-session-id', rawSessionId);
-    requestHeaders.set('x-internal-auth', await signInternalToken(rawSessionId, pathname));
     response = NextResponse.next({ request: { headers: requestHeaders } });
 
     if (Date.now() - issuedAt > SESSION_ROTATE_AFTER_MS) {

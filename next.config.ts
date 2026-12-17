@@ -63,7 +63,7 @@ const nextConfig: NextConfig = {
     return [{ source: "/template", destination: "/research", permanent: true }];
   },
 
-    async headers() {
+  async headers() {
     return [
       // 1. BYPASS KHUSUS SEO - HARUS PALING ATAS!
       {
@@ -87,7 +87,7 @@ const nextConfig: NextConfig = {
           { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
         ],
       },
-      // 2. BARU WAF UNTUK SISANYA
+      // Browser security headers for routes handled outside the Proxy.
       {
         source: "/((?!sitemap.xml|robots.txt|favicon.ico|_next/static|_next/image).*)",
         headers: [
@@ -108,21 +108,22 @@ const nextConfig: NextConfig = {
             value:
               "camera=(), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=(), accelerometer=(), bluetooth=(), serial=(), hid=(), browsing-topics=()",
           },
-          {
-            key: "Strict-Transport-Security",
-            value: "max-age=63072000; includeSubDomains; preload",
-          },
           { key: "X-Permitted-Cross-Domain-Policies", value: "none" },
+          ...(process.env.NODE_ENV === "production"
+            ? [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }]
+            : []),
         ],
       },
       {
         source: "/api/:path*",
         headers: [
-          { key: "Access-Control-Allow-Credentials", value: "true" },
           {
             key: "Access-Control-Allow-Origin",
             // A CORS header holds exactly ONE origin; `a || b || c` only ever used the first.
-            value: process.env.NEXT_PUBLIC_APP_URL || "https://kasyaf.id",
+            value:
+              process.env.NEXT_PUBLIC_APP_URL ||
+              process.env.NEXT_PUBLIC_SITE_URL ||
+              "https://kasyaf.id",
           },
           {
             key: "Access-Control-Allow-Methods",

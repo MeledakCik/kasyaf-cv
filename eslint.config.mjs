@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Generated output; source files are linted before obfuscation.
+    "obfuscated-build/**",
   ]),
 ]);
 

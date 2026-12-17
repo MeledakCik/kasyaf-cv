@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { solveChallenge, collectAutomationFlags } from "@/lib/pow-solver";
+import { solveChallenge } from "@/lib/pow-solver";
 import { Poppins } from "next/font/google";
 import { ShieldCheck, ShieldAlert, Loader2 } from "lucide-react";
 
@@ -29,8 +29,7 @@ export default function CikawanShield() {
       if (!challengeRes.ok) throw new Error("challenge fetch failed");
       const { challenge, seed, difficulty } = await challengeRes.json();
 
-      const { nonce, solveTimeMs } = await solveChallenge(seed, difficulty);
-      const automationFlags = collectAutomationFlags();
+      const nonce = await solveChallenge(seed, difficulty);
 
       setStatus("verifying");
 
@@ -41,8 +40,6 @@ export default function CikawanShield() {
           dpr: window.devicePixelRatio || 1,
           challenge,
           nonce,
-          solveTimeMs,
-          automationFlags,
         }),
       });
 

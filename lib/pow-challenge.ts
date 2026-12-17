@@ -1,7 +1,7 @@
 // lib/pow-challenge.ts - FINAL SECURED + IP/UA BINDING
 import { createHmac, createHash, randomBytes, timingSafeEqual } from 'crypto';
-import { NextRequest } from 'next/server';
-import { capMap } from './client-ip';
+import type { NextRequest } from 'next/server';
+import { capMap, getClientIp } from './client-ip';
 
 const CHALLENGE_SECRET = process.env.CHALLENGE_SECRET || process.env.COOKIE_SECRET;
 const CHALLENGE_TTL_MS = 60_000; // 60 detik
@@ -27,17 +27,10 @@ function hashUA(ua: string): string {
   return createHash('sha256').update(ua || '').digest('hex').substring(0, 16);
 }
 
-function getClientIp(req?: Request | NextRequest): string {
-  if (!req) return '127.0.0.1';
-  const xff = req.headers.get('x-forwarded-for');
-  if (xff) return xff.split(',')[0].trim();
-  return req.headers.get('x-real-ip') || '127.0.0.1';
-}
-
 export function generateChallenge(req?: Request | NextRequest): { challenge: string; seed: string; difficulty: number } {
   if (!CHALLENGE_SECRET) throw new Error('CHALLENGE_SECRET atau COOKIE_SECRET tidak tersedia di environment variables');
 
-  const ip = getClientIp(req);
+  const ip = req ? getClientIp(req) : '127.0.0.1';
   const uaRaw = req?.headers.get('user-agent') || '';
   const ua = hashUA(uaRaw);
 
